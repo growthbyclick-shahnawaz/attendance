@@ -745,7 +745,7 @@ const data = await res.json();
       [sel, leaveSel].forEach(target => {
         const opt = document.createElement('option');
         opt.value = emp.empId;
-        opt.textContent = `${emp.empId} - ${emp.name} (${emp.email || 'Email not set'})`;
+        opt.textContent = `${emp.empId} - ${emp.name} `;
         target.appendChild(opt);
       });
     });
