@@ -96,6 +96,14 @@ header {
 .header-time .time-val { color: var(--text); font-size: .9rem; }
 
 /* ── Main container ───────────────────────────────────────────────────────── */
+.tab-nav{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}
+.tab-btn{padding:13px 10px;border:1px solid var(--border2);border-radius:9px;background:var(--surface2);color:var(--text-muted);font-weight:700;font-family:var(--sans);cursor:pointer}
+.tab-btn.active{background:var(--accent-dim);border-color:var(--accent);color:var(--accent)}
+.leave-panel{display:none}.leave-panel.active{display:block}
+.leave-status{padding:10px 12px;border:1px solid var(--border);border-radius:8px;margin:8px 0;background:var(--surface2);font-size:.82rem}
+.leave-status small{display:block;color:var(--text-muted);margin-top:4px}
+.file-input{width:100%;padding:10px;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text)}
+
 main {
   width: 100%;
   max-width: 520px;
@@ -503,6 +511,10 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
 
 <!-- ── Main form ───────────────────────────────────────────────────────────── -->
 <main>
+  <div class="tab-nav">
+    <button type="button" id="attendanceTabBtn" class="tab-btn active" onclick="switchMainTab('attendance')">ATTENDANCE</button>
+    <button type="button" id="leaveTabBtn" class="tab-btn" onclick="switchMainTab('leave')">LEAVE</button>
+  </div>
 
   <!-- Form view -->
   <div id="formView">
@@ -645,6 +657,30 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
     <button class="btn btn-submit" onclick="resetForm()">Mark Another</button>
   </div>
 
+  <section id="leavePanel" class="leave-panel">
+    <div class="card">
+      <div class="card-title">APPLY FOR LEAVE</div>
+      <div class="field">
+        <label>Employee <span class="req">*</span></label>
+        <div class="select-wrap"><select id="leaveEmployee"><option value="">— Choose your name —</option></select></div>
+      </div>
+      <div class="field"><label>Leave Type</label>
+        <div class="select-wrap"><select id="leaveType"><option>Full Day</option><option>Half Day</option></select></div>
+      </div>
+      <div class="field"><label>From Date <span class="req">*</span></label><input type="date" id="leaveFrom" /></div>
+      <div class="field"><label>To Date <span class="req">*</span></label><input type="date" id="leaveTo" /></div>
+      <div class="field"><label>Reason <span class="req">*</span></label><textarea id="leaveReason" rows="3" placeholder="Enter your leave reason"></textarea></div>
+      <div class="field"><label>Supporting Proof (Image/PDF, max 5 MB)</label><input class="file-input" type="file" id="leaveProof" accept="image/*,.pdf" /></div>
+      <button class="btn btn-submit" id="leaveSubmitBtn" onclick="submitLeaveRequest()">Submit Leave Request</button>
+      <p style="color:var(--text-muted);font-size:.75rem;margin-top:10px">Your request will remain Pending until management approves it. Only approved leave is recorded as leave.</p>
+    </div>
+    <div class="card">
+      <div class="card-title">MY LEAVE REQUESTS</div>
+      <button class="btn btn-ghost" style="width:100%;margin-bottom:10px" onclick="loadMyLeaveRequests()">Refresh Status</button>
+      <div id="leaveRequestList"><p style="color:var(--text-muted);font-size:.82rem">Select your employee name to view requests.</p></div>
+    </div>
+  </section>
+
 </main>
 
 <!-- Toast container -->
@@ -705,19 +741,16 @@ const data = await res.json();
     employees = data;
 
     const sel = document.getElementById('employeeSelect');
-
-    sel.innerHTML = '';
-
+    const leaveSel = document.getElementById('leaveEmployee');
+    sel.innerHTML = '<option value="">— Choose your name —</option>';
+    leaveSel.innerHTML = '<option value="">— Choose your name —</option>';
     employees.forEach(emp => {
-
-      const opt = document.createElement('option');
-
-      opt.value = emp.empId;
-
-      opt.textContent = `${emp.empId} - ${emp.name}`;
-
-      sel.appendChild(opt);
-
+      [sel, leaveSel].forEach(target => {
+        const opt = document.createElement('option');
+        opt.value = emp.empId;
+        opt.textContent = `${emp.empId} - ${emp.name}`;
+        target.appendChild(opt);
+      });
     });
 
   } catch (err) {
@@ -1153,6 +1186,80 @@ function showToast(msg, type = 'error', duration = 4000) {
   document.getElementById('toastStack').appendChild(t);
   setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; setTimeout(() => t.remove(), 300); }, duration);
 }
+
+
+// ── Attendance / Leave tabs ────────────────────────────────────────────────────
+function switchMainTab(tab) {
+  const attendance = tab === 'attendance';
+  document.getElementById('attendanceTabBtn').classList.toggle('active', attendance);
+  document.getElementById('leaveTabBtn').classList.toggle('active', !attendance);
+  document.getElementById('formView').style.display = attendance ? 'block' : 'none';
+  document.getElementById('successScreen').style.display = attendance ? '' : 'none';
+  document.getElementById('leavePanel').classList.toggle('active', !attendance);
+  if (!attendance) {
+    const current = document.getElementById('employeeSelect').value;
+    if (current) document.getElementById('leaveEmployee').value = current;
+    loadMyLeaveRequests();
+  }
+}
+
+// Keep the employee selection synchronized across both tabs.
+document.getElementById('employeeSelect').addEventListener('change', function(){
+  document.getElementById('leaveEmployee').value = this.value;
+});
+document.getElementById('leaveEmployee').addEventListener('change', function(){
+  document.getElementById('employeeSelect').value = this.value;
+  document.getElementById('employeeSelect').dispatchEvent(new Event('change'));
+});
+
+function fileToDataUrl(file) {
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function submitLeaveRequest() {
+  const empId=document.getElementById('leaveEmployee').value;
+  const emp=employees.find(x=>String(x.empId)===String(empId));
+  const from=document.getElementById('leaveFrom').value;
+  const to=document.getElementById('leaveTo').value;
+  const reason=document.getElementById('leaveReason').value.trim();
+  const proofFile=document.getElementById('leaveProof').files[0];
+  if(!emp){showToast('Please select your employee name.','warn');return;}
+  if(!from||!to||!reason){showToast('Please enter leave dates and reason.','warn');return;}
+  if(new Date(to+'T00:00:00')<new Date(from+'T00:00:00')){showToast('To Date cannot be earlier than From Date.','error');return;}
+  if(proofFile && proofFile.size>5*1024*1024){showToast('Proof file must be 5 MB or smaller.','error');return;}
+  const btn=document.getElementById('leaveSubmitBtn');btn.disabled=true;btn.textContent='Submitting…';
+  try {
+    const proof=proofFile?await fileToDataUrl(proofFile):'';
+    const body=new URLSearchParams({action:'submitLeave',empId:emp.empId,fromDate:from,toDate:to,leaveType:document.getElementById('leaveType').value,reason:reason,proof:proof,proofName:proofFile?proofFile.name:'',proofMime:proofFile?proofFile.type:''});
+    await fetch(API_BASE,{method:'POST',mode:'no-cors',body});
+    showToast('Leave request submitted. Management approval is pending.','success',6000);
+    document.getElementById('leaveReason').value='';document.getElementById('leaveProof').value='';
+    setTimeout(loadMyLeaveRequests,1800);
+  } catch(err){console.error(err);showToast('Could not submit leave request. Please try again.','error');}
+  finally{btn.disabled=false;btn.textContent='Submit Leave Request';}
+}
+
+async function loadMyLeaveRequests(){
+  const empId=document.getElementById('leaveEmployee').value;
+  const box=document.getElementById('leaveRequestList');
+  if(!empId){box.innerHTML='<p style="color:var(--text-muted);font-size:.82rem">Select your employee name to view requests.</p>';return;}
+  box.textContent='Loading…';
+  try{
+    const res=await fetch(API_BASE+'?action=getMyLeaves&empId='+encodeURIComponent(empId));
+    const rows=await res.json();
+    if(!rows.length){box.innerHTML='<p style="color:var(--text-muted);font-size:.82rem">No leave requests found.</p>';return;}
+    box.innerHTML=rows.map(r=>{
+      const color=r.status==='Approved'?'#4ade80':r.status==='Rejected'?'#ff5f6d':'#ffb347';
+      return `<div class="leave-status"><strong>${escapeHtml(r.fromDate)} → ${escapeHtml(r.toDate)}</strong> · ${escapeHtml(r.leaveType)}<br><span style="color:${color};font-weight:700">${escapeHtml(r.status)}</span><small>Reason: ${escapeHtml(r.reason||'—')}</small><small>Management: ${escapeHtml(r.approvedBy||'—')} · ${escapeHtml(r.decisionAt||'—')}</small><small>Remarks: ${escapeHtml(r.remarks||'—')}</small></div>`;
+    }).join('');
+  }catch(err){console.error(err);box.textContent='Unable to load leave status. Please refresh.';}
+}
+function escapeHtml(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
 // ── Init ───────────────────────────────────────────────────────────────────────
 loadEmployees();
