@@ -571,13 +571,13 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
     <div class="card">
       <div class="card-title">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-        PHOTO CAPTURE <span class="req" style="font-size:.9em">*</span>
+        SELFIE VERIFICATION <span class="req" style="font-size:.9em">*</span>
       </div>
 
       <div class="camera-area" id="cameraArea">
         <div class="camera-placeholder" id="cameraPlaceholder">
           <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-          <p>Camera preview will appear here</p>
+          <p>Take a clear selfie. Only one visible face is accepted.</p>
         </div>
         <video id="videoEl" autoplay playsinline muted></video>
         <canvas id="canvasEl"></canvas>
@@ -603,7 +603,7 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
           Capture Photo
         </button>
       </div>
-      <div class="field-error" id="errPhoto" style="margin-top:6px;">Please capture a photo before submitting.</div>
+      <div class="field-error" id="errPhoto" style="margin-top:6px;">Please capture a valid selfie with exactly one visible face.</div>
     </div>
 
     <!-- Captured Info (auto data) -->
@@ -665,6 +665,7 @@ let employees     = [];
 let currentType   = null;   // 'IN' | 'OUT'
 let capturedPhoto = null;   // base64 data-url
 let stream        = null;   // MediaStream
+let faceApiReady  = null;   // Face detector loading promise
 
 // ── Clock ──────────────────────────────────────────────────────────────────────
 function updateClock() {
@@ -866,9 +867,61 @@ async function startCamera() {
   }
 }
 
+// ── Face-only photo validation ─────────────────────────────────────────────────
+// Runs locally in the browser. Attendance is rejected unless exactly one face is detected.
+const FACE_MODEL_URL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights';
+
+async function loadFaceDetector() {
+  if (faceApiReady) return faceApiReady;
+  faceApiReady = (async () => {
+    if (!window.faceapi) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('Face detection library could not load. Check internet connection.'));
+        document.head.appendChild(script);
+      });
+    }
+    await faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL);
+    return true;
+  })();
+  try { return await faceApiReady; }
+  catch (error) { faceApiReady = null; throw error; }
+}
+
+async function validateFace(canvas) {
+  try {
+    await loadFaceDetector();
+    const faces = await faceapi.detectAllFaces(
+      canvas,
+      new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 })
+    );
+    if (faces.length === 0) {
+      showToast('Face not detected. Please take a clear selfie with your face visible.', 'error', 6000);
+      return false;
+    }
+    if (faces.length > 1) {
+      showToast('More than one face detected. Only the employee should be in the selfie.', 'error', 6000);
+      return false;
+    }
+    const box = faces[0].box;
+    const faceRatio = (box.width * box.height) / (canvas.width * canvas.height);
+    if (faceRatio < 0.045) {
+      showToast('Face is too far away. Move closer and take a clear selfie.', 'error', 6000);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error('Face validation error:', error);
+    showToast('Face verification is unavailable. Check internet and try again. Photo was not accepted.', 'error', 7000);
+    return false;
+  }
+}
+
 // Mobile fallback: opens the phone's native camera/photo capture flow.
-// This is useful when browser-level getUserMedia permission is blocked.
-function handlePhoneCameraPhoto(event) {
+// The selected/captured image is accepted only after face validation.
+async function handlePhoneCameraPhoto(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
   if (!file.type || !file.type.startsWith('image/')) {
@@ -880,7 +933,7 @@ function handlePhoneCameraPhoto(event) {
   const reader = new FileReader();
   reader.onload = function () {
     const image = new Image();
-    image.onload = function () {
+    image.onload = async function () {
       // Resize large phone photos before sending them to Apps Script.
       const maxSide = 1280;
       const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
@@ -889,6 +942,7 @@ function handlePhoneCameraPhoto(event) {
       canvas.height = Math.max(1, Math.round(image.height * scale));
       const ctx = canvas.getContext('2d');
       ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      if (!(await validateFace(canvas))) { event.target.value = ''; return; }
       capturedPhoto = canvas.toDataURL('image/jpeg', 0.82);
 
       const preview = document.getElementById('photoPreview');
@@ -918,7 +972,7 @@ function handlePhoneCameraPhoto(event) {
   reader.readAsDataURL(file);
 }
 
-function capturePhoto() {
+async function capturePhoto() {
   const video  = document.getElementById('videoEl');
   const canvas = document.getElementById('canvasEl');
 
@@ -937,6 +991,10 @@ function capturePhoto() {
   }
 
   context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  if (!(await validateFace(canvas))) {
+    canvas.width = 0; canvas.height = 0;
+    return;
+  }
   capturedPhoto = canvas.toDataURL('image/jpeg', 0.85);
 
   // Show captured photo preview.
