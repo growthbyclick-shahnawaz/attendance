@@ -745,7 +745,7 @@ const data = await res.json();
       [sel, leaveSel].forEach(target => {
         const opt = document.createElement('option');
         opt.value = emp.empId;
-        opt.textContent = `${emp.empId} - ${emp.name}`;
+        opt.textContent = `${emp.empId} - ${emp.name} (${emp.email || 'Email not set'})`;
         target.appendChild(opt);
       });
     });
@@ -1239,8 +1239,6 @@ async function submitLeaveRequest() {
     const approvalToken=(crypto.randomUUID?crypto.randomUUID()+crypto.randomUUID():requestId+Date.now()+Math.random().toString(36).slice(2));
     const body=new URLSearchParams({action:'submitLeave',requestId:requestId,approvalToken:approvalToken,empId:emp.empId,fromDate:from,toDate:to,leaveType:leaveType,reason:reason,proof:proof,proofName:proofFile?proofFile.name:'',proofMime:proofFile?proofFile.type:''});
     await fetch(API_BASE,{method:'POST',mode:'no-cors',body});
-    const approveUrl=API_BASE+'?action=decideLeave&decision=approve&token='+encodeURIComponent(approvalToken);
-    const rejectUrl=API_BASE+'?action=decideLeave&decision=reject&token='+encodeURIComponent(approvalToken);
     const dateText=from+' to '+to;
     const emailSubject='Leave Request — '+emp.name+' — '+requestId;
     const emailBody=[
@@ -1258,9 +1256,7 @@ async function submitLeaveRequest() {
       'Additional Message:',
       additional||'(No additional message)',
       '',
-      'For Management Use — Decision Links:',
-      'APPROVE: '+approveUrl,
-      'REJECT: '+rejectUrl,
+      'Your request has been recorded in the leave system. Management will receive a separate email with secure Approve and Reject buttons.',
       '',
       'Regards,',emp.name
     ].join('\n');
