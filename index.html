@@ -594,6 +594,10 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
           Open Camera
         </button>
+        <button class="btn btn-ghost" id="btnPhoneCamera" onclick="document.getElementById('phoneCameraInput').click()">
+          Use Phone Camera
+        </button>
+        <input id="phoneCameraInput" type="file" accept="image/*" capture="user" style="display:none" onchange="handlePhoneCameraPhoto(event)" />
         <button class="btn btn-capture" id="btnCapture" onclick="capturePhoto()" style="display:none">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
           Capture Photo
@@ -862,6 +866,58 @@ async function startCamera() {
   }
 }
 
+// Mobile fallback: opens the phone's native camera/photo capture flow.
+// This is useful when browser-level getUserMedia permission is blocked.
+function handlePhoneCameraPhoto(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  if (!file.type || !file.type.startsWith('image/')) {
+    showToast('Please capture or select a valid image.', 'error');
+    event.target.value = '';
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = function () {
+    const image = new Image();
+    image.onload = function () {
+      // Resize large phone photos before sending them to Apps Script.
+      const maxSide = 1280;
+      const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+      const canvas = document.getElementById('canvasEl');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      capturedPhoto = canvas.toDataURL('image/jpeg', 0.82);
+
+      const preview = document.getElementById('photoPreview');
+      preview.src = capturedPhoto;
+      preview.style.display = 'block';
+      document.getElementById('videoEl').style.display = 'none';
+      document.getElementById('cameraPlaceholder').style.display = 'none';
+      document.getElementById('cameraBadge').style.display = 'none';
+      document.getElementById('btnCapture').style.display = 'none';
+      document.getElementById('btnStartCam').style.display = 'none';
+      document.getElementById('btnPhoneCamera').style.display = 'none';
+      document.getElementById('btnRetake').style.display = 'flex';
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+      }
+      clearFieldError(null, 'errPhoto');
+    };
+    image.onerror = function () {
+      showToast('Could not read the captured photo. Please try again.', 'error');
+    };
+    image.src = reader.result;
+  };
+  reader.onerror = function () {
+    showToast('Could not load the captured photo. Please try again.', 'error');
+  };
+  reader.readAsDataURL(file);
+}
+
 function capturePhoto() {
   const video  = document.getElementById('videoEl');
   const canvas = document.getElementById('canvasEl');
@@ -906,6 +962,8 @@ function retakePhoto() {
   document.getElementById('photoPreview').style.display = 'none';
   document.getElementById('btnRetake').style.display    = 'none';
   document.getElementById('btnStartCam').style.display  = 'flex';
+  document.getElementById('btnPhoneCamera').style.display = 'flex';
+  document.getElementById('phoneCameraInput').value = '';
   document.getElementById('cameraPlaceholder').style.display = 'flex';
 }
 
@@ -1015,6 +1073,8 @@ function resetForm() {
   document.getElementById('photoPreview').style.display    = 'none';
   document.getElementById('btnRetake').style.display       = 'none';
   document.getElementById('btnStartCam').style.display     = 'flex';
+  document.getElementById('btnPhoneCamera').style.display  = 'flex';
+  document.getElementById('phoneCameraInput').value = '';
   document.getElementById('btnCapture').style.display      = 'none';
   document.getElementById('cameraPlaceholder').style.display = 'flex';
   document.getElementById('cameraBadge').style.display     = 'none';
