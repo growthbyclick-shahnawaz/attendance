@@ -673,6 +673,7 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
       <div class="field"><label>Supporting Proof (Image/PDF, max 5 MB)</label><input class="file-input" type="file" id="leaveProof" accept="image/*,.pdf" /></div>
       <div class="field"><label>Additional Message (Optional)</label><textarea id="leaveAdditionalMessage" rows="3" placeholder="Add any extra information for management. This will appear in your Gmail draft."></textarea></div>
       <button class="btn btn-submit" id="leaveSubmitBtn" onclick="submitLeaveRequest()">Submit &amp; Open Gmail</button>
+      <a id="gmailFallbackLink" href="#" style="display:none;margin-top:10px;font-size:.85rem" target="_blank" rel="noopener">Gmail did not open? Tap here to open email</a>
       <p style="color:var(--text-muted);font-size:.75rem;margin-top:10px">Your request details will be saved and Gmail will open with a pre-filled email to management. Review it, add anything you need, and press Send. Your request is treated as received only after management receives your email. Only approved leave is recorded as leave.</p>
     </div>
   </section>
@@ -1230,13 +1231,13 @@ async function submitLeaveRequest() {
   if(new Date(to+'T00:00:00')<new Date(from+'T00:00:00')){showToast('To Date cannot be earlier than From Date.','error');return;}
   if(proofFile && proofFile.size>5*1024*1024){showToast('Proof file must be 5 MB or smaller.','error');return;}
   const btn=document.getElementById('leaveSubmitBtn');btn.disabled=true;btn.textContent='Saving request…';
+  // Open a placeholder immediately inside the user's click, before any await, to avoid popup blockers.
+  const gmailTab=window.open('about:blank','_blank');
   try {
     const proof=proofFile?await fileToDataUrl(proofFile):'';
     const requestId='LV-'+(crypto.randomUUID?crypto.randomUUID().replace(/-/g,'').slice(0,8):Math.random().toString(36).slice(2,10)).toUpperCase();
     const approvalToken=(crypto.randomUUID?crypto.randomUUID()+crypto.randomUUID():requestId+Date.now()+Math.random().toString(36).slice(2));
     const body=new URLSearchParams({action:'submitLeave',requestId:requestId,approvalToken:approvalToken,empId:emp.empId,fromDate:from,toDate:to,leaveType:leaveType,reason:reason,proof:proof,proofName:proofFile?proofFile.name:'',proofMime:proofFile?proofFile.type:''});
-    // Open a blank tab synchronously so mobile/desktop popup blockers do not block Gmail.
-    const gmailTab=window.open('about:blank','_blank');
     await fetch(API_BASE,{method:'POST',mode:'no-cors',body});
     const approveUrl=API_BASE+'?action=decideLeave&decision=approve&token='+encodeURIComponent(approvalToken);
     const rejectUrl=API_BASE+'?action=decideLeave&decision=reject&token='+encodeURIComponent(approvalToken);
@@ -1263,9 +1264,32 @@ async function submitLeaveRequest() {
       '',
       'Regards,',emp.name
     ].join('\n');
-    const gmailUrl='https://mail.google.com/mail/?view=cm&fs=1&to='+encodeURIComponent('growthbyclick@gmail.com')+'&su='+encodeURIComponent(emailSubject)+'&body='+encodeURIComponent(emailBody);
-    if(gmailTab) gmailTab.location.href=gmailUrl; else window.location.href=gmailUrl;
-    showToast('Request saved. Review the Gmail draft and press Send to notify management.','success',8000);
+    const enc = encodeURIComponent;
+    const mailtoUrl='mailto:growthbyclick@gmail.com?subject='+enc(emailSubject)+'&body='+enc(emailBody);
+    const gmailWebUrl='https://mail.google.com/mail/?view=cm&fs=1&to='+enc('growthbyclick@gmail.com')+'&su='+enc(emailSubject)+'&body='+enc(emailBody);
+    const isAndroid=/Android/i.test(navigator.userAgent);
+    const isIOS=/iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (gmailTab) {
+      if (isAndroid) {
+        // Android intent explicitly targets the Gmail app. Fall back to the system mail handler if unavailable.
+        const intentUrl='intent://compose?to='+enc('growthbyclick@gmail.com')+'&subject='+enc(emailSubject)+'&body='+enc(emailBody)+'#Intent;scheme=mailto;package=com.google.android.gm;end';
+        gmailTab.location.href=intentUrl;
+        setTimeout(()=>{ try { if (!gmailTab.closed && gmailTab.location.href==='about:blank') gmailTab.location.href=mailtoUrl; } catch(e) {} },1800);
+      } else if (isIOS) {
+        // Gmail iOS URL scheme; system mailto is the fallback.
+        gmailTab.location.href='googlegmail://co?to='+enc('growthbyclick@gmail.com')+'&subject='+enc(emailSubject)+'&body='+enc(emailBody);
+        setTimeout(()=>{ try { if (!gmailTab.closed && gmailTab.location.href==='about:blank') gmailTab.location.href=mailtoUrl; } catch(e) {} },1500);
+      } else {
+        gmailTab.location.href=gmailWebUrl;
+      }
+    } else {
+      // If popup opening was blocked, use the same-tab fallback.
+      window.location.href=isAndroid?mailtoUrl:(isIOS?mailtoUrl:gmailWebUrl);
+    }
+    showToast('Leave request saved. Gmail should open; review the draft and press Send. If Gmail does not open, use the email link shown next.','success',10000);
+    const fallback=document.getElementById('gmailFallbackLink');
+    if(fallback){fallback.href=isAndroid||isIOS?mailtoUrl:gmailWebUrl;fallback.style.display='inline-block';}
+
     document.getElementById('leaveReason').value='';
     document.getElementById('leaveAdditionalMessage').value='';
     document.getElementById('leaveProof').value='';
