@@ -954,6 +954,7 @@ async function validateFace(canvas) {
 async function handlePhoneCameraPhoto(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
+
   if (!file.type || !file.type.startsWith('image/')) {
     showToast('Please capture or select a valid image.', 'error');
     event.target.value = '';
@@ -961,44 +962,94 @@ async function handlePhoneCameraPhoto(event) {
   }
 
   const reader = new FileReader();
+
   reader.onload = function () {
     const image = new Image();
-    image.onload = async function () {
-      // Resize large phone photos before sending them to Apps Script.
-      const maxSide = 1280;
-      const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
-      const canvas = document.getElementById('canvasEl');
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      if (!(await validateFace(canvas))) { event.target.value = ''; return; }
-      capturedPhoto = canvas.toDataURL('image/jpeg', 0.82);
 
+    image.onload = async function () {
       const preview = document.getElementById('photoPreview');
-      preview.src = capturedPhoto;
-      preview.style.display = 'block';
-      document.getElementById('videoEl').style.display = 'none';
-      document.getElementById('cameraPlaceholder').style.display = 'none';
-      document.getElementById('cameraBadge').style.display = 'none';
-      document.getElementById('btnCapture').style.display = 'none';
-      document.getElementById('btnStartCam').style.display = 'none';
-      document.getElementById('btnPhoneCamera').style.display = 'none';
-      document.getElementById('btnRetake').style.display = 'flex';
-      if (stream) {
-        stream.getTracks().forEach(track => track.stop());
-        stream = null;
+      const canvas = document.getElementById('canvasEl');
+
+      try {
+        // Resize large phone photos before processing/uploading.
+        const maxSide = 1280;
+        const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Could not process the captured image.');
+
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const photoData = canvas.toDataURL('image/jpeg', 0.82);
+        if (!photoData || photoData === 'data:,') {
+          throw new Error('The captured image is empty.');
+        }
+
+        // Show the captured photo immediately, before face verification starts.
+        capturedPhoto = null;
+        preview.src = photoData;
+        preview.style.display = 'block';
+        document.getElementById('videoEl').style.display = 'none';
+        document.getElementById('cameraPlaceholder').style.display = 'none';
+        document.getElementById('cameraBadge').style.display = 'none';
+        document.getElementById('btnCapture').style.display = 'none';
+        document.getElementById('btnStartCam').style.display = 'none';
+        document.getElementById('btnPhoneCamera').style.display = 'none';
+        document.getElementById('btnRetake').style.display = 'flex';
+        clearFieldError(null, 'errPhoto');
+
+        showToast('Photo captured. Verifying face...', 'warn', 4000);
+
+        // Attendance remains blocked until exactly one valid face is verified.
+        const faceValid = await validateFace(canvas);
+        if (!faceValid) {
+          capturedPhoto = null;
+          preview.removeAttribute('src');
+          preview.style.display = 'none';
+          document.getElementById('btnRetake').style.display = 'none';
+          document.getElementById('btnPhoneCamera').style.display = 'flex';
+          document.getElementById('cameraPlaceholder').style.display = 'flex';
+          event.target.value = '';
+          return;
+        }
+
+        capturedPhoto = photoData;
+
+        // Release any live camera stream after a successful phone-camera capture.
+        if (stream) {
+          stream.getTracks().forEach(track => track.stop());
+          stream = null;
+        }
+
+        clearFieldError(null, 'errPhoto');
+        showToast('Photo verified successfully.', 'success');
+      } catch (error) {
+        console.error('Phone camera photo error:', error);
+        capturedPhoto = null;
+        preview.removeAttribute('src');
+        preview.style.display = 'none';
+        document.getElementById('btnRetake').style.display = 'none';
+        document.getElementById('btnPhoneCamera').style.display = 'flex';
+        document.getElementById('cameraPlaceholder').style.display = 'flex';
+        showToast('Unable to process the photo. Please try again.', 'error', 6000);
+        event.target.value = '';
       }
-      clearFieldError(null, 'errPhoto');
     };
+
     image.onerror = function () {
       showToast('Could not read the captured photo. Please try again.', 'error');
+      event.target.value = '';
     };
+
     image.src = reader.result;
   };
+
   reader.onerror = function () {
     showToast('Could not load the captured photo. Please try again.', 'error');
+    event.target.value = '';
   };
+
   reader.readAsDataURL(file);
 }
 
